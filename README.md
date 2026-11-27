@@ -7,7 +7,7 @@ The builds of `hail`, the command-line tool for hail/1 frames (`hail check` and 
 Linux and Windows. This repository holds no source: each release's builds are on its release page, and `SHA256SUMS`
 lists the sha256 of every build in that release; the same list is committed here as `SHA256SUMS-<tag>`.
 
-<THE OWNER'S SENTENCE ON THE SOURCE: for example "The source is not public yet.">
+The source of hail is not public yet.
 
 ## Install
 
