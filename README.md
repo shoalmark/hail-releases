@@ -1,13 +1,13 @@
 # hail releases
 
-**A preview.** `hail` 0.1.0 implements the third edition of hail/1. The tool's commands may still change. A hail
+**A preview.** `hail` 0.1.1 implements the third edition of hail/1. The tool's commands may still change. A hail
 filed with it stays readable.
 
 The builds of `hail`, the command-line tool for hail/1 frames (`hail check` and `hail send --print`), for macOS,
 Linux and Windows. This repository holds no source: each release's builds are on its release page, and `SHA256SUMS`
 lists the sha256 of every build in that release; the same list is committed here as `SHA256SUMS-<tag>`.
 
-The source of hail is not public yet.
+The source of hail is not public.
 
 ## Install
 
