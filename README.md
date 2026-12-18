@@ -1,11 +1,13 @@
 # hail releases
 
-**A preview.** `hail` 0.1.1 implements the third edition of hail/1. The tool's commands may still change. A hail
-filed with it stays readable.
+`hail` 0.2.0 is the command line for hail/2 records. It writes and reads `hail/2-draft` records with rules-version
+1, as [shoalmark/hail](https://github.com/shoalmark/hail) publishes them, and gives the expected result on all 786
+record cases of [shoalmark/hail-vectors](https://github.com/shoalmark/hail-vectors). hail/2 is a draft and is not
+locked. `hail` 0.1.1, for the third edition of hail/1, stays on its release page.
 
-The builds of `hail`, the command-line tool for hail/1 frames (`hail check` and `hail send --print`), for macOS,
-Linux and Windows. This repository holds no source: each release's builds are on its release page, and `SHA256SUMS`
-lists the sha256 of every build in that release; the same list is committed here as `SHA256SUMS-<tag>`.
+The builds of `hail` for macOS, Linux and Windows. This repository holds no source: each release's builds are on its
+release page, and `SHA256SUMS` lists the sha256 of every build in that release; the same list is committed here as
+`SHA256SUMS-<tag>`.
 
 The source of hail is not public.
 
@@ -49,5 +51,13 @@ Get-FileHash .\hail-v<version>-windows-x86_64-unsigned.zip   # Windows: compare 
 On Windows there is also an installer, `hail-v<version>-windows-x86_64-unsigned.msi`: it installs for your user alone,
 asks for no administrator right and puts `hail` on your PATH.
 
-Each build's name gives its platform and architecture. The macOS builds are signed and notarized. Builds named
-`-unsigned` are not code-signed, so Windows may warn before the first run. The Linux builds need glibc 2.36 or later.
+Each build's name gives its platform and architecture. The macOS builds are signed and notarized. The Linux builds
+are not signed, and need glibc 2.36 or later. `hail.exe` is not code-signed. `install.ps1` downloads it without a
+browser, so it carries no Mark-of-the-Web, and checks it against the sha256 copied into the script from
+`SHA256SUMS` before it unpacks anything. A `.zip` downloaded in a browser may bring a SmartScreen prompt on its first
+run. Signing with a hardware key (an `sk-` key) on Windows needs Win32-OpenSSH 8.9 or later.
+
+## What 0.2.0 does not have
+
+`hail` 0.2.0 has no command by which a filer signs or vouches for a bot that has no key of its own. Under root
+keys, such a bot cannot file in its own address.

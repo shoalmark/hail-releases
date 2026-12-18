@@ -1,0 +1,130 @@
+name: W-1
+on:
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      phase:
+        type: choice
+        required: true
+        options: [draft, published]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      # Reading draft assets requires contents write for the job token. This job writes nothing to the repository.
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+        env:
+          # Preserve committed bytes for comparison with raw main and the release manifest.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+
+      - name: Obtain and check hail.exe
+        env:
+          EVENT: ${{ github.event_name }}
+          PHASE: ${{ inputs.phase }}
+          JOB_TOKEN: ${{ github.event_name != 'release' && inputs.phase != 'published' && github.token || '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $published = $env:EVENT -eq 'release' -or ($env:EVENT -eq 'workflow_dispatch' -and $env:PHASE -eq 'published')
+          $phase = $published ? 'published' : 'draft'
+          Write-Host "W-1 phase $phase"
+          function SameBytes($a, $b) {
+            return [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($a), [IO.File]::ReadAllBytes($b))
+          }
+          $local = (Resolve-Path ./install.ps1).Path
+          $scriptText = [IO.File]::ReadAllText($local)
+          if ($scriptText -cnotmatch '(?m)^  \$Version = ''(\d+\.\d+\.\d+)''$') { throw 'Missing version' }
+          $version = $Matches[1]
+          if ($scriptText -cnotmatch '(?m)^  \$Sha256WindowsX86_64 = ''([a-f0-9]{64})''$') { throw 'Missing zip hash' }
+          $sum = $Matches[1]
+          $tag = "hail-v$version"
+          $file = "$tag-windows-x86_64-unsigned.zip"
+          $temp = $env:RUNNER_TEMP
+          if (!$published) {
+            # Draft 1. Find the unique draft and download both assets.
+            $api = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases"
+            $headers = @{ Authorization = "Bearer $env:JOB_TOKEN" }
+            $env:JOB_TOKEN = $null
+            $releases = Invoke-RestMethod -Uri "${api}?per_page=100" -Headers $headers
+            $found = @($releases | Where-Object tag_name -CEQ $tag)
+            if ($found.Count -ne 1 -or $found[0].draft -ne $true) { throw "Expected one draft for $tag" }
+            $headers.Accept = 'application/octet-stream'
+            foreach ($name in $file, 'SHA256SUMS') {
+              $assets = @($found[0].assets | Where-Object name -CEQ $name)
+              if ($assets.Count -ne 1) { throw "Expected one $name" }
+              Invoke-WebRequest "$api/assets/$($assets[0].id)" -Headers $headers -OutFile "$temp\$name"
+            }
+            $headers.Clear()
+
+            # Draft 2. Compare the manifest and both zip hashes before extracting.
+            $manifest = "$temp\SHA256SUMS"
+            if (!(SameBytes $manifest "$env:GITHUB_WORKSPACE\SHA256SUMS-$tag")) { throw 'Manifest differs' }
+            $zip = "$temp\$file"
+            $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -cne $sum -or (Get-Content $manifest) -cnotcontains "$hash  $file") { throw 'Wrong zip hash' }
+
+            # Draft 3. Check the sole entry, then use the shared executable checks below.
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+              if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne 'hail.exe') {
+                throw 'Expected only hail.exe'
+              }
+            } finally { $archive.Dispose() }
+            Expand-Archive -LiteralPath $zip -DestinationPath "$temp\draft"
+            $exe = "$temp\draft\hail.exe"
+          } else {
+            # Published 1. Compare bytes, then guard the second read too.
+            $raw = 'https://raw.githubusercontent.com/shoalmark/hail-releases/main/install.ps1'
+            $different = 'main holds another script'
+            Invoke-WebRequest $raw -OutFile "$temp\main.ps1"
+            if (!(SameBytes $local "$temp\main.ps1")) { throw $different }
+
+            # Published 2. Run the README pipeline and capture Write-Host's information stream.
+            $env:HAIL_INSTALL_DIR = $null
+            $dir = "$env:LOCALAPPDATA\hail\bin"
+            $exe = "$dir\hail.exe"
+            $lines = @(irm $raw | ForEach-Object {
+              if ($_ -cne $scriptText) { throw $different }
+              $_
+            } | iex 6>&1 | ForEach-Object { "$_" })
+            $lines | ForEach-Object { Write-Host $_ }
+            $url = "https://github.com/shoalmark/hail-releases/releases/download/$tag/$file"
+            foreach ($line in "Downloading $url", "sha256 $sum matches", "hail $version is installed: $exe") {
+              if ($lines -cnotcontains $line) { throw "Missing $line" }
+            }
+            if ($lines -cnotcontains "$dir is on your PATH, so a new terminal runs it as hail." -and
+                $lines -cnotcontains "$dir is not on your PATH, and this script did not change it. To add it for your user alone, run this,") {
+              throw 'Missing PATH report'
+            }
+
+            # Published 3. Fail on stream enumeration errors as well as a Mark-of-the-Web.
+            $streams = Get-Item -LiteralPath $exe -Stream *
+            if ($streams.Stream -contains 'Zone.Identifier') { throw 'Installed file has Mark-of-the-Web' }
+          }
+
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne
+              'dd433879555f9d08c611efa0b47a70a366f69b9c88c15571f0499086377983dc') { throw 'Wrong executable hash' }
+          $reported = @(& $exe -V)
+          $reported | Write-Host
+          if ($LASTEXITCODE -ne 0 -or $reported.Count -ne 1 -or $reported[0] -cne "hail $version") {
+            throw 'Unexpected hail version'
+          }
+          "W1_HAIL=$exe" >> $env:GITHUB_ENV
+
+      # Published 4. Both phases exercise the same record and signature checks.
+      - name: Check autocrlf and Windows OpenSSH
+        run: |
+          & ./.github/w-1/record.ps1 -Hail $env:W1_HAIL
