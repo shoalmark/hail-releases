@@ -10,8 +10,8 @@
 # The version and the sum are written in by hand for each release, from that release's SHA256SUMS.
 
 & {
-  $Version = '0.2.0'
-  $Sha256WindowsX86_64 = '77f6657b7c91f428452132abfde48110b483870045b0e005372baa5ee6e55edc'
+  $Version = '0.2.1'
+  $Sha256WindowsX86_64 = 'ae8a50c661a7dfd7b7ef5132b309d32058289522a37b6fa213e81e43a8d42edb'
 
   $Releases = 'https://github.com/shoalmark/hail-releases/releases/download'
   $Manual = 'download a build by hand from https://github.com/shoalmark/hail-releases/releases'
@@ -88,6 +88,16 @@
 
   $exe = Join-Path $dir 'hail.exe'
   Write-Host "hail $Version is installed: $exe"
+  $first = Get-Command hail.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($first -and $first.Path -ne [IO.Path]::GetFullPath($exe)) {
+    $older = 'version unknown'
+    try {
+      $reported = & $first.Path -V 2>$null
+      if ($LASTEXITCODE -eq 0 -and $reported) { $older = $reported }
+    } catch { }
+    Write-Warning "PATH selects $($first.Path) ($older) before $exe (hail $Version). Put $dir first on PATH."
+    return
+  }
   $onPath = $false
   foreach ($scope in 'User', 'Machine') {
     $value = [Environment]::GetEnvironmentVariable('Path', $scope)

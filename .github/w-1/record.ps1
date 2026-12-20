@@ -163,6 +163,73 @@ try {
     [IO.File]::WriteAllBytes("$root\message",$message)
     Redirected $verify -ExpectFailure
     Write-Host 'Changed message rejected'
+
+    # 10.1. Make the first clone's remote unreachable.
+    $step = '10 offline send'
+    Run git @('-C',$c1,'remote','set-url','origin','http://127.0.0.1:9/remote.git')
+
+    # 10.2. Expect exactly exit 3. Inherit stderr so only stdout enters the checks.
+    $send = [Diagnostics.ProcessStartInfo]::new($Hail)
+    $send.UseShellExecute = $false
+    $send.RedirectStandardInput = $true
+    $send.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+    $send.RedirectStandardOutput = $true
+    foreach ($arg in 'send','--repo',$c1,'--from','person.tester','--to','person.tester','--marker','NOTE','--stdin','--key','w2') {
+        $send.ArgumentList.Add($arg)
+    }
+    $process = [Diagnostics.Process]::Start($send)
+    try {
+        $process.StandardInput.Write("W-1: a hail held while offline, then synced.`n")
+        $process.StandardInput.Close()
+        $receipt = $process.StandardOutput.ReadToEnd().Replace("`r`n","`n")
+        Write-Host -NoNewline $receipt
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 3) { throw "Offline send exited $($process.ExitCode)" }
+    } finally { $process.Dispose() }
+    $heldId = Field $receipt '^held: (\S+)$'
+    if ($heldId -ceq $id -or (Field $receipt '^id: (\S+)$') -cne $heldId -or
+        $receipt -cnotmatch '(?m)^path: \S+$' -or $receipt -cnotmatch '(?m)^push: network$') {
+        throw 'Unexpected offline receipt'
+    }
+
+    # 10.3. Exactly one NOTE awaits a push.
+    $held = @(& $Hail held --repo $c1)
+    $held | Write-Host
+    if ($LASTEXITCODE -ne 0 -or $held.Count -ne 1 -or $held[0] -cne "$heldId NOTE re: none will push") {
+        throw 'Unexpected held list before sync'
+    }
+
+    # 10.4. Restore the bare remote and sync.
+    $step = '10 sync'
+    Run git @('-C',$c1,'remote','set-url','origin',$remote)
+    Run $Hail @('sync','--repo',$c1)
+
+    # 10.5. Nothing remains held and the remote received this HEAD.
+    $held = @(& $Hail held --repo $c1)
+    if ($LASTEXITCODE -ne 0 -or $held.Count -ne 0) { throw 'Expected no held hails after sync' }
+    $main = Run git @('-C',$remote,'rev-parse','main')
+    if ($main -cne (Run git @('-C',$c1,'rev-parse','HEAD'))) { throw 'Remote differs after sync' }
+
+    # 10.6. Replay all three hails from the remote in a fresh clone.
+    $step = '10 replay'
+    $c3 = "$root\c3"
+    Run git @('clone',$remote,$c3)
+    $replay = Run $Hail @('replay','--repo',$c3)
+    if ($replay -cne "read: record $record at ${govId}: 3 hails, 3 stand, 0 void, 0 not judged") {
+        throw 'Unexpected replay after sync'
+    }
+
+    # 10.7. Bind both NOTE ids to the signer and the public key from step 2.
+    $json = Run $Hail @('replay','--json','--repo',$c3) | ConvertFrom-Json
+    foreach ($noteId in $id, $heldId) {
+        $notes = @($json.hails | Where-Object id -CEQ $noteId)
+        if ($notes.Count -ne 1) { throw "Expected one entry for $noteId" }
+        $note = $notes[0]
+        if ($note.result -cne 'stands' -or $note.cover -cne 'signed' -or $note.signer -cne 'person.tester' -or
+            @($note.keys).Count -ne 1 -or @($note.keys)[0] -cne $public) {
+            throw "Unexpected signature or result for $noteId"
+        }
+    }
     exit 0
 } catch {
     throw "W-1 step $step failed: $($_.Exception.Message)"
