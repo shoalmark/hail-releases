@@ -12,10 +12,10 @@
 
 set -eu
 
-VERSION='0.2.0'
-SHA256_MACOS_UNIVERSAL='c659618ae969e2027d32a3909fd3893af9f1d268cfc552d75f1c19359cfe96b2'
-SHA256_LINUX_AMD64='b06febfe7d456a331c68aa84543701b0692e3dca9c1ff8113ae62bbda6ee6c92'
-SHA256_LINUX_ARM64='8255f6448f2b93329b9b8a05987ef31d5669dbd57d40fc06db775eade4015f86'
+VERSION='0.2.1'
+SHA256_MACOS_UNIVERSAL='b91191ed36fae4f681c9cfc5bb7f01dac9c245e685ed9e5eafdd7c756f1574a3'
+SHA256_LINUX_AMD64='1e96d8f73e576513fb25feb17baecf9fd111139ef6b0d0b5a306aef648f7db34'
+SHA256_LINUX_ARM64='80014a8936cb7cc4b1241397e5d3fd083fcdd97d675c802b8bdf96b32ec42b92'
 
 RELEASES='https://github.com/shoalmark/hail-releases/releases/download'
 
@@ -126,6 +126,13 @@ main() {
   mv -f "$dir/.hail.new.$$" "$dir/hail"
 
   printf 'hail %s is installed: %s/hail\n' "$VERSION" "$dir"
+  first=$(command -v hail || true)
+  if [ -n "$first" ] && [ -f "$first" ] && ! [ "$first" -ef "$dir/hail" ]; then
+    older=$("$first" -V 2>/dev/null || printf 'version unknown')
+    printf 'WARNING: PATH selects %s (%s) before %s/hail (hail %s). Put %s first on PATH.\n' \
+      "$first" "$older" "$dir" "$VERSION" "$dir" >&2
+    return 0
+  fi
   case ":${PATH:-}:" in
     *":$dir:"* | *":$dir/:"*)
       printf '%s is on your PATH, so a new terminal runs it as hail.\n' "$dir"

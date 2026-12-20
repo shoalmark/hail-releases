@@ -116,15 +116,147 @@ jobs:
           }
 
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne
-              'dd433879555f9d08c611efa0b47a70a366f69b9c88c15571f0499086377983dc') { throw 'Wrong executable hash' }
+              'd2753a535a7cadc5b7d25147a7a114aa05ec586a2e50b3923aed105618eaaf1e') { throw 'Wrong executable hash' }
           $reported = @(& $exe -V)
           $reported | Write-Host
           if ($LASTEXITCODE -ne 0 -or $reported.Count -ne 1 -or $reported[0] -cne "hail $version") {
             throw 'Unexpected hail version'
           }
           "W1_HAIL=$exe" >> $env:GITHUB_ENV
+          "W1_PHASE=$phase" >> $env:GITHUB_ENV
+          if (!$published) {
+            "W1_ZIP=$zip" >> $env:GITHUB_ENV
+            "W1_VERSION=$version" >> $env:GITHUB_ENV
+            "W1_SUM=$sum" >> $env:GITHUB_ENV
+          }
 
       # Published 4. Both phases exercise the same record and signature checks.
       - name: Check autocrlf and Windows OpenSSH
         run: |
           & ./.github/w-1/record.ps1 -Hail $env:W1_HAIL
+
+      - name: Step 11 - Check install.ps1 with a stale hail on PATH
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:W1_PHASE -ceq 'published') {
+            Write-Host 'Step 11 skipped: phase published'
+            exit 0
+          }
+          if ($env:W1_PHASE -cne 'draft') { throw 'Missing draft phase' }
+          $temp = $env:RUNNER_TEMP
+          $stale = "$temp\stale"
+          $inst = "$temp\inst"
+          $version = $env:W1_VERSION
+          $sum = $env:W1_SUM
+          $tag = "hail-v$version"
+          $file = "$tag-windows-x86_64-unsigned.zip"
+          $exeHash = (Get-FileHash -LiteralPath $env:W1_HAIL -Algorithm SHA256).Hash
+
+          function CheckExe($path, $hash, $expected) {
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw "Wrong hash for $path" }
+            $lines = @(& $path -V)
+            $lines | Write-Host
+            if ($LASTEXITCODE -ne 0 -or $lines.Count -ne 1 -or $lines[0] -cne $expected) {
+              throw "Expected $expected from $path"
+            }
+          }
+
+          # 11.1. Check the public zip before extracting its only entry.
+          $oldUrl = 'https://github.com/shoalmark/hail-releases/releases/download/hail-v0.2.0/hail-v0.2.0-windows-x86_64-unsigned.zip'
+          $oldZip = "$temp\stale.zip"
+          Invoke-WebRequest $oldUrl -OutFile $oldZip
+          if ((Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ne
+              '77f6657b7c91f428452132abfde48110b483870045b0e005372baa5ee6e55edc') { throw 'Wrong stale zip hash' }
+          $archive = [IO.Compression.ZipFile]::OpenRead($oldZip)
+          try {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne 'hail.exe') {
+              throw 'Expected only hail.exe in stale zip'
+            }
+          } finally { $archive.Dispose() }
+          Expand-Archive -LiteralPath $oldZip -DestinationPath $stale
+          $oldVersion = 'hail 0.2.0'
+          CheckExe "$stale\hail.exe" 'dd433879555f9d08c611efa0b47a70a366f69b9c88c15571f0499086377983dc' $oldVersion
+
+          # 11.2. Serve only the checked draft zip. Port zero lets the OS assign a free port at bind time.
+          $serve = "$temp\serve"
+          New-Item -ItemType Directory -Path "$serve\$tag" | Out-Null
+          Copy-Item -LiteralPath $env:W1_ZIP -Destination "$serve\$tag\$file"
+          $start = [Diagnostics.ProcessStartInfo]::new('python.exe')
+          $start.UseShellExecute = $false
+          $start.WorkingDirectory = $serve
+          $start.RedirectStandardOutput = $true
+          $start.ArgumentList.Add('-I')
+          $start.ArgumentList.Add('-c')
+          $start.ArgumentList.Add(@'
+          from http.server import HTTPServer, SimpleHTTPRequestHandler
+          with HTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as server:
+              print(server.server_port, flush=True)
+              server.serve_forever()
+          '@)
+          $server = [Diagnostics.Process]::Start($start)
+          try {
+            $ready = $server.StandardOutput.ReadLineAsync()
+            if (!$ready.Wait(15000) -or $ready.Result -notmatch '^[1-9][0-9]{0,4}$') { throw 'No server port' }
+            $base = "http://127.0.0.1:$($ready.Result)"
+
+            # 11.3. Replace one complete line and reverse the saved edit for a byte comparison.
+            $source = (Resolve-Path ./install.ps1).Path
+            $text = [IO.File]::ReadAllText($source)
+            $original = '  $Releases = ''https://github.com/shoalmark/hail-releases/releases/download'''
+            $replacement = '  $Releases = ''' + $base + ''''
+            $pattern = '(?m)^' + [regex]::Escape($original) + '$'
+            if ([regex]::Matches($text, $pattern).Count -ne 1) { throw 'Expected one Releases line' }
+            $local = "$temp\local.ps1"
+            [IO.File]::WriteAllText($local, $text.Replace($original, $replacement))
+            $copy = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($local))
+            $back = $copy.Replace($replacement, $original)
+            if (@($copy.Split("`n") -ceq $replacement).Count -ne 1 -or
+                ![Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($source), [Text.Encoding]::UTF8.GetBytes($back))) {
+              throw 'Unexpected installer changes'
+            }
+
+            # 11.4. Capture streams before console formatting can wrap or color the warning.
+            $capture = "$temp\capture.ps1"
+            [IO.File]::WriteAllText($capture, @'
+          $ErrorActionPreference = 'Stop'
+          & "$env:RUNNER_TEMP\local.ps1" 3>&1 6>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.WarningRecord]) { "WARNING: $($_.Message)" }
+            elseif ($_ -is [System.Management.Automation.InformationRecord]) { $_.MessageData.ToString() }
+            else { throw "Unexpected installer output: $_" }
+          }
+          '@)
+            $jobPath = $env:Path
+            $env:HAIL_INSTALL_DIR = $inst
+            $exe = "$inst\hail.exe"
+            $on = "$inst is on your PATH, so a new terminal runs it as hail."
+            $off = "$inst is not on your PATH, and this script did not change it. To add it for your user alone, run this,"
+            function CheckInstall([string]$searchPath, [string]$expectedWarning) {
+              $env:Path = $searchPath
+              $lines = @(pwsh -NoProfile -File $capture)
+              $lines | Write-Host
+              if ($LASTEXITCODE -ne 0) { throw "Installer exited $LASTEXITCODE" }
+              foreach ($line in "Downloading $base/$tag/$file", "sha256 $sum matches", "hail $version is installed: $exe") {
+                if ($lines -cnotcontains $line) { throw "Missing $line" }
+              }
+              $warnings = @($lines -clike 'WARNING: *')
+              $reports = @($lines | Where-Object { $_ -ceq $on -or $_ -ceq $off })
+              if ($expectedWarning) {
+                if ($warnings.Count -ne 1 -or $warnings[0] -cne $expectedWarning -or $reports.Count -ne 0) {
+                  throw 'Expected only the stale hail warning after installation'
+                }
+              } elseif ($warnings.Count -ne 0 -or $reports.Count -ne 1) {
+                throw 'Expected one PATH report and no warning'
+              }
+              CheckExe $exe $exeHash "hail $version"
+            }
+            $warning = "WARNING: PATH selects $stale\hail.exe ($oldVersion) before $exe (hail $version). Put $inst first on PATH."
+            CheckInstall "$stale;$jobPath" $warning
+
+            # 11.5. Upgrade in place with the installed hail first.
+            CheckInstall "$inst;$stale;$jobPath" ''
+          } finally {
+            try {
+              if (!$server.HasExited) { $server.Kill() }
+              $server.WaitForExit()
+            } finally { $server.Dispose() }
+          }
