@@ -230,6 +230,134 @@ try {
             throw "Unexpected signature or result for $noteId"
         }
     }
+
+    # 4.1 (12). Check the effective setting in a fresh clone.
+    $step = '12 clean'
+    $c4 = "$root\c4"
+    Run git @('clone',$remote,$c4)
+    if ((Run git @('-C',$c4,'config','--get','core.autocrlf')) -cne 'true') { throw 'Expected autocrlf=true' }
+
+    # 4.2. Parse one JSON value and require the exact property types.
+    $next = @(& $Hail next --seat person.tester --all --json --repo $c4)
+    $code = $LASTEXITCODE
+    $next | Write-Host
+    if ($code -notin 0,1) { throw "next exited $code" }
+    $doc = [System.Text.Json.JsonDocument]::Parse(($next -join "`n"), [System.Text.Json.JsonDocumentOptions]::new())
+    try {
+        $obj = $doc.RootElement
+        $stops = $obj.GetProperty('active-stops')
+        if ($obj.GetProperty('record-id').GetString() -cne $record -or
+            $stops.ValueKind -ne [System.Text.Json.JsonValueKind]::Array -or $stops.GetArrayLength() -ne 0 -or
+            $obj.GetProperty('clean').ValueKind -ne [System.Text.Json.JsonValueKind]::True) {
+            throw 'Unexpected record, active stops or clean flag'
+        }
+    } finally { $doc.Dispose() }
+
+    # 4.3. Check tracked files independently of next.
+    $status = @(git -C $c4 status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0 -or $status.Count -ne 0) { throw "Unexpected git status: $status" }
+    # 4.4. Report only after both checks.
+    Write-Host 'W-1 step 12: clean true under core.autocrlf=true'
+
+    # 5.1-5.3 (13). Start a new Windows PowerShell for each send.
+    $step = '13 Windows PowerShell bodies'
+    $child = "$root\send.ps1"
+    [IO.File]::WriteAllText($child, @'
+param($Hail, $c1, $method)
+$ErrorActionPreference = 'Stop'
+Write-Output $PSVersionTable.PSVersion.ToString()
+Write-Output $OutputEncoding.WebName
+if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Expected Windows PowerShell 5' }
+$ErrorActionPreference = 'Continue'
+$send = @('send','--repo',$c1,'--from','person.tester','--to','person.tester','--marker','NOTE','--key','w2')
+$text = "W-1: caf$([char]0x00E9) by $method."
+if ($method -ceq 'file') {
+    $body = "$PSScriptRoot\e-file"
+    $text | Out-File -Encoding utf8 -FilePath $body
+    & $Hail @send --body-file $body 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { [Console]::Error.WriteLine($_.ToString()) } else { $_ } }
+} else {
+    if ($method -ceq 'a UTF-8 pipe') { $OutputEncoding = [Text.UTF8Encoding]::new($false) }
+    $text | & $Hail @send --stdin 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { [Console]::Error.WriteLine($_.ToString()) } else { $_ } }
+}
+exit $LASTEXITCODE
+'@, [Text.Encoding]::ASCII)
+
+    function SendBody($method) {
+        $info = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
+        $info.WorkingDirectory = $root
+        $info.UseShellExecute = $false
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        foreach ($arg in '-NoProfile','-NonInteractive','-File',$child,$Hail,$c1,$method) {
+            $info.ArgumentList.Add($arg)
+        }
+        $process = [Diagnostics.Process]::Start($info)
+        $errors = [IO.MemoryStream]::new()
+        try {
+            $copy = $process.StandardError.BaseStream.CopyToAsync($errors)
+            $stdout = $process.StandardOutput.ReadToEnd().Replace("`r`n","`n")
+            $process.WaitForExit()
+            $copy.GetAwaiter().GetResult() | Out-Null
+            $code = $process.ExitCode
+            $raw = $errors.ToArray()
+        } finally {
+            $errors.Dispose()
+            $process.Dispose()
+        }
+        $stderr = [Text.Encoding]::UTF8.GetString($raw).TrimEnd("`r","`n")
+        Write-Host "By $method, exit $code"
+        Write-Host $stdout
+        Write-Host "stderr: $stderr"
+        Write-Host "stderr hex: $([Convert]::ToHexString($raw))"
+        $version, $encoding, $receipt = $stdout -split "`n",3
+        if (([version]$version).Major -ne 5 -or !$encoding) { throw 'Missing Windows PowerShell 5 details' }
+        $line = "refused (exit $code): " + (($stderr + ' ' + $receipt).Trim() -replace '[\r\n]+',' ')
+        if ($code -eq 0) {
+            $filed = Field $receipt '^path: (\S+)$'
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $c1 $filed))
+            $text = [Text.UTF8Encoding]::new($false,$true).GetString($bytes)
+            $line = Field $text '^(W-1: [^\n]*)$'
+            Write-Host "filed: $line"
+            Write-Host "filed hex: $([Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($line)))"
+            if ($method -cne 'the default pipe') {
+                $expected = "W-1: caf$([char]0x00E9) by $method."
+                if (!$line.Equals($expected, [StringComparison]::Ordinal) -or
+                    $text.Contains([char]0xFEFF) -or $bytes -contains 13) {
+                    throw "Wrong UTF-8 body, BOM or CR by $method"
+                }
+            }
+        }
+        return [pscustomobject]@{ Code=$code; ErrorText=$stderr; Line=$line; Version=$version; Encoding=$encoding }
+    }
+
+    # 5.1. Require both normalizations and the filed UTF-8 line.
+    $byFile = SendBody 'file'
+    if ($byFile.Code -ne 0 -or $byFile.ErrorText -cne 'hail: body: dropped a UTF-8 BOM; read CRLF as LF') {
+        throw 'Unexpected file result'
+    }
+
+    # 5.2. Record the default pipe without prescribing the character that arrives.
+    $defaultPipe = SendBody 'the default pipe'
+    if ($defaultPipe.Code -notin 0,2) { throw 'Unexpected default pipe exit' }
+
+    # 5.3. Permit the CRLF notice on a UTF-8 pipe.
+    $utf8Pipe = SendBody 'a UTF-8 pipe'
+    if ($utf8Pipe.Code -ne 0 -or ($utf8Pipe.ErrorText -and $utf8Pipe.ErrorText -cnotmatch '^hail: body: .*CRLF.*$')) {
+        throw 'Unexpected UTF-8 pipe result'
+    }
+
+    # 5.4. Replay the three original hails and each successful send.
+    $c5 = "$root\c5"
+    Run git @('clone',$remote,$c5)
+    $count = 3 + 2 + [int]($defaultPipe.Code -eq 0)
+    $replay = Run $Hail @('replay','--repo',$c5)
+    if ($replay -cne "read: record $record at ${govId}: $count hails, $count stand, 0 void, 0 not judged") {
+        throw 'Unexpected replay after Windows PowerShell sends'
+    }
+
+    # 5.5. Report the default encoding observed in the default pipe process.
+    Write-Host ("W-1 finding: Windows PowerShell $($defaultPipe.Version), `$OutputEncoding $($defaultPipe.Encoding): " +
+                "by file $($byFile.Line); by the default pipe $($defaultPipe.Line); by a UTF-8 pipe $($utf8Pipe.Line)")
     exit 0
 } catch {
     throw "W-1 step $step failed: $($_.Exception.Message)"
