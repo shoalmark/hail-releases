@@ -12,10 +12,10 @@
 
 set -eu
 
-VERSION='0.2.1'
-SHA256_MACOS_UNIVERSAL='b91191ed36fae4f681c9cfc5bb7f01dac9c245e685ed9e5eafdd7c756f1574a3'
-SHA256_LINUX_AMD64='1e96d8f73e576513fb25feb17baecf9fd111139ef6b0d0b5a306aef648f7db34'
-SHA256_LINUX_ARM64='80014a8936cb7cc4b1241397e5d3fd083fcdd97d675c802b8bdf96b32ec42b92'
+VERSION='0.2.2'
+SHA256_MACOS_UNIVERSAL='008bba00447980a4fb231b07b3d2f3c22ce1847fd22428844a8b5ec0d86702b0'
+SHA256_LINUX_AMD64='92bf1309eac90e157189cdd944836ee40d05da11baadd90b2ba1db84d39af98b'
+SHA256_LINUX_ARM64='ea6e8686385cf42fe5ae71940434da8409a5b69519a6fb0fe502de20ecbf2c9e'
 
 RELEASES='https://github.com/shoalmark/hail-releases/releases/download'
 
@@ -126,23 +126,27 @@ main() {
   mv -f "$dir/.hail.new.$$" "$dir/hail"
 
   printf 'hail %s is installed: %s/hail\n' "$VERSION" "$dir"
+  case ":${PATH:-}:" in
+    *":$dir:"* | *":$dir/:"*) on_path=yes ;;
+    *) on_path=no ;;
+  esac
   first=$(command -v hail || true)
   if [ -n "$first" ] && [ -f "$first" ] && ! [ "$first" -ef "$dir/hail" ]; then
     older=$("$first" -V 2>/dev/null || printf 'version unknown')
-    printf 'WARNING: PATH selects %s (%s) before %s/hail (hail %s). Put %s first on PATH.\n' \
-      "$first" "$older" "$dir" "$VERSION" "$dir" >&2
-    return 0
+    if [ "$on_path" = yes ]; then
+      printf 'WARNING: PATH selects %s (%s) before %s/hail (hail %s). Put %s first on PATH.\n' \
+        "$first" "$older" "$dir" "$VERSION" "$dir" >&2
+      return 0
+    fi
+    printf 'WARNING: PATH selects %s (%s), and %s is not on your PATH.\n' "$first" "$older" "$dir" >&2
   fi
-  case ":${PATH:-}:" in
-    *":$dir:"* | *":$dir/:"*)
-      printf '%s is on your PATH, so a new terminal runs it as hail.\n' "$dir"
-      ;;
-    *)
-      printf '%s is not on your PATH, and this script did not change it. To run hail by name, add this line to your\n' "$dir"
-      printf "shell's profile (~/.zshrc, ~/.bashrc or ~/.profile), then open a new terminal:\n"
-      printf '  export PATH="%s:$PATH"\n' "$dir"
-      ;;
-  esac
+  if [ "$on_path" = yes ]; then
+    printf '%s is on your PATH, so a new terminal runs it as hail.\n' "$dir"
+  else
+    printf '%s is not on your PATH, and this script did not change it. To run hail by name, add this line to your\n' "$dir"
+    printf "shell's profile (~/.zshrc, ~/.bashrc or ~/.profile), then open a new terminal:\n"
+    printf '  export PATH="%s:$PATH"\n' "$dir"
+  fi
 }
 
 main "$@"
