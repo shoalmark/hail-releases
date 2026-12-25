@@ -10,8 +10,8 @@
 # The version and the sum are written in by hand for each release, from that release's SHA256SUMS.
 
 & {
-  $Version = '0.2.2'
-  $Sha256WindowsX86_64 = 'b8c51fc861d4c66efec68025211814e9e747974c88c90a4c3ad1ec53a5d7767c'
+  $Version = '0.2.3'
+  $Sha256WindowsX86_64 = 'e3a0b33c8e23053c362b10ac7b36aaf90e4847b77b135f27fd236811858804c1'
 
   $Releases = 'https://github.com/shoalmark/hail-releases/releases/download'
   $Manual = 'download a build by hand from https://github.com/shoalmark/hail-releases/releases'

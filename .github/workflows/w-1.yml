@@ -116,7 +116,7 @@ jobs:
           }
 
           if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne
-              '1a524235b0b2c99ae294b1145573c7c713ea2254b2c57d4290a4bbb595463924') { throw 'Wrong executable hash' } # 3.1
+              'e9fa706daed03525935605582e8e46ba69dd3189a611b4e590380daef0b1141a') { throw 'Wrong executable hash' } # 3.1
           $reported = @(& $exe -V)
           $reported | Write-Host
           if ($LASTEXITCODE -ne 0 -or $reported.Count -ne 1 -or $reported[0] -cne "hail $version") {
@@ -162,11 +162,11 @@ jobs:
           }
 
           # 3.2 (11.1). Check the public zip before extracting its only entry.
-          $oldUrl = 'https://github.com/shoalmark/hail-releases/releases/download/hail-v0.2.1/hail-v0.2.1-windows-x86_64-unsigned.zip'
+          $oldUrl = 'https://github.com/shoalmark/hail-releases/releases/download/hail-v0.2.2/hail-v0.2.2-windows-x86_64-unsigned.zip'
           $oldZip = "$temp\stale.zip"
           Invoke-WebRequest $oldUrl -OutFile $oldZip
           if ((Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash -ne
-              'ae8a50c661a7dfd7b7ef5132b309d32058289522a37b6fa213e81e43a8d42edb') { throw 'Wrong stale zip hash' }
+              'b8c51fc861d4c66efec68025211814e9e747974c88c90a4c3ad1ec53a5d7767c') { throw 'Wrong stale zip hash' }
           $archive = [IO.Compression.ZipFile]::OpenRead($oldZip)
           try {
             if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne 'hail.exe') {
@@ -174,8 +174,8 @@ jobs:
             }
           } finally { $archive.Dispose() }
           Expand-Archive -LiteralPath $oldZip -DestinationPath $stale
-          $oldVersion = 'hail 0.2.1'
-          CheckExe "$stale\hail.exe" 'd2753a535a7cadc5b7d25147a7a114aa05ec586a2e50b3923aed105618eaaf1e' $oldVersion
+          $oldVersion = 'hail 0.2.2'
+          CheckExe "$stale\hail.exe" '1a524235b0b2c99ae294b1145573c7c713ea2254b2c57d4290a4bbb595463924' $oldVersion
 
           # 11.2. Serve only the checked draft zip. Port zero lets the OS assign a free port at bind time.
           $serve = "$temp\serve"
