@@ -1,9 +1,10 @@
 # hail releases
 
-`hail` 0.2.2 is the command line for hail/2 records. It writes and reads `hail/2-draft` records with rules-version
+`hail` 0.2.3 is the command line for hail/2 records. It writes and reads `hail/2-draft` records with rules-version
 1, as [shoalmark/hail](https://github.com/shoalmark/hail) publishes them, and gives the expected result on all 786
 record cases of [shoalmark/hail-vectors](https://github.com/shoalmark/hail-vectors). hail/2 is a draft and is not
-locked. `hail` 0.2.1 and 0.2.0, and `hail` 0.1.1 for the third edition of hail/1, stay on their release pages.
+locked. `hail` 0.2.2, 0.2.1 and 0.2.0, and `hail` 0.1.1 for the third edition of hail/1, stay on their release
+pages.
 
 The builds of `hail` for macOS, Linux and Windows. This repository holds no source: each release's builds are on its
 release page, and `SHA256SUMS` lists the sha256 of every build in that release; the same list is committed here as
@@ -59,10 +60,11 @@ browser, so it carries no Mark-of-the-Web, and checks it against the sha256 copi
 `SHA256SUMS` before it unpacks anything. A `.zip` downloaded in a browser may bring a SmartScreen prompt on its first
 run. Signing with a hardware key (an `sk-` key) on Windows needs Win32-OpenSSH 8.9 or later.
 
-## Since 0.2.1
+## Since 0.2.2
 
-`hail` 0.2.2 writes and reads the same records as 0.2.1. A body saved with a UTF-8 BOM or with CRLF line ends, as
-Windows editors and PowerShell write them, is read as UTF-8 with LF. `hail send --supersedes <id>` withdraws a hail
-of your own, a STOP among them, and `hail next --json` gives `record-id`, `active-stops` and `clean`. Some answers
-that 0.2.1 took now need `--again`, and the sessions of a bot share one cursor per clone; the release notes of
-`hail-v0.2.2` say which. Before installing 0.2.2, stop any running `hail next --wait`.
+`hail` 0.2.3 writes and reads the same records as 0.2.2, and reads a long one: 0.2.2 and earlier stop at about 2,000
+commits of a record, with exit 2 on every command. Every `hail` that reads a long record needs 0.2.3: each sender,
+each clone's pre-push hook, each watcher, and the `hail` an app carries. `hail send --preview` and the send now refuse
+a repeat, a second answer and a send that would push while earlier hails are held, before anything is signed; the
+release notes of `hail-v0.2.3` say which, and what `--again` allows. After installing 0.2.3, restart any running
+`hail next --wait`, so that it runs 0.2.3.
